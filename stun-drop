@@ -1,0 +1,71 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Copyright (C) 2026 QuarkTree
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://gnu.org>.
+
+LIST_FILE="/etc/stun_drop.list"
+touch "$LIST_FILE"
+
+MAC=$(echo "$2" | tr 'A-Z' 'a-z' | xargs)
+
+show_help() {
+    echo "STUN / WebRTC 豁免与状态管理工具"
+    echo "用法:"
+    echo "  stun-drop add <MAC地址>   # 添加设备豁免（自动转小写，立即生效且持久化）"
+    echo "  stun-drop del <MAC地址>   # 删除设备豁免（立即生效）"
+    echo "  stun-drop list            # 查看当前所有生效的豁免 MAC"
+    echo "  stun-drop stat            # 查看规则详情与实时拦截数据包统计"
+    echo "  stun-drop help            # 显示此帮助信息"
+}
+
+case "$1" in
+    add)
+        [ -z "$MAC" ] && echo "用法: stun-drop add <MAC地址>" && exit 1
+        nft add element inet stun_drop allowed_macs "{ $MAC }" 2>/dev/null
+        if [ $? -eq 0 ]; then
+            grep -qxF "$MAC" "$LIST_FILE" || echo "$MAC" >> "$LIST_FILE"
+            echo "✅ 已添加豁免并立即生效: $MAC"
+        else
+            echo "❌ 添加失败，请检查 MAC 格式（如 aa:bb:cc:dd:ee:ff）或确认防火墙规则已加载。"
+        fi
+        ;;
+    del)
+        [ -z "$MAC" ] && echo "用法: stun-drop del <MAC地址>" && exit 1
+        nft delete element inet stun_drop allowed_macs "{ $MAC }" 2>/dev/null
+        sed -i "/^$MAC$/d" "$LIST_FILE"
+        if grep -qi "$MAC" /etc/firewall.user 2>/dev/null || grep -qi "$MAC" /etc/nftables.d/stun_drop.nft 2>/dev/null; then
+            echo "⚠️ 已从当前生效内存中移除 $MAC，但因其写在初始规则列表里，重启防火墙后会恢复。如需永久删除请同步修改初始配置。"
+        else
+            echo "✅ 已永久移除豁免并立即生效: $MAC"
+        fi
+        ;;
+    list)
+        echo "=== 当前生效的 STUN 豁免 MAC 列表 ==="
+        nft list set inet stun_drop allowed_macs
+        ;;
+    stat)
+        echo "=== STUN 拦截规则实时统计 ==="
+        nft list table inet stun_drop
+        ;;
+    help|-h|--help)
+        show_help
+        exit 0
+        ;;
+    *)
+        show_help
+        exit 1
+        ;;
+esac

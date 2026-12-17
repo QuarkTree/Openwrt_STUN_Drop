@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Copyright (C) 2026 QuarkTree
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://gnu.org>.
+
+nft delete table inet stun_drop 2>/dev/null
+nft -f - <<'NFT'
+table inet stun_drop {
+    set allowed_macs {
+        type ether_addr
+        elements = { 00:00:5e:00:53:01, 00:00:5e:00:53:02 }
+    }
+
+    chain prerouting {
+        type filter hook prerouting priority -160; policy accept;
+
+        meta l4proto != udp return
+        udp length < 28 return
+        @th,96,32 != 0x2112a442 return
+
+        ether saddr @allowed_macs counter return
+
+        ip daddr 17.0.0.0/8 counter return
+        ip6 daddr { 2620:149::/32, 2a01:b740::/32, 2403:300::/32 } counter return
+        udp dport { 3478-3497, 16384-16387, 16393-16402 } counter return
+
+        counter drop
+    }
+}
+NFT
+
+if [ -f /etc/stun_drop.list ]; then
+    while read -r mac; do
+        [ -n "$mac" ] && nft add element inet stun_drop allowed_macs "{ $mac }" 2>/dev/null
+    done < /etc/stun_drop.list
+fi
+
+exit 0
